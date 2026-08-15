@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Meal Recommender (Gemini + RAG)</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --border: #30363d;
+    --text: #e6edf3;
+    --text-dim: #8b949e;
+    --accent: #2a78d6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 2rem;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    font-size: 15px;
+    line-height: 1.5;
+  }
+  .wrap { max-width: 1000px; margin: 0 auto; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  .sub { color: var(--text-dim); margin: 0 0 24px; }
+  .grid { display: grid; grid-template-columns: 1fr; gap: 20px; }
+  .grid.expanded { grid-template-columns: 1fr 1fr; }
+  @media (max-width: 800px) { .grid.expanded { grid-template-columns: 1fr; } }
+  .recommendations-panel { display: none; }
+  .recommendations-panel.visible { display: block; }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 18px 20px;
+  }
+  label { display: block; font-size: 13px; color: var(--text-dim); margin: 14px 0 4px; }
+  input[type="text"], input[type="password"], textarea {
+    width: 100%;
+    background: #0d1117;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--text);
+    padding: 8px 10px;
+    font-size: 14px;
+    font-family: inherit;
+  }
+  textarea { min-height: 60px; resize: vertical; }
+  input:focus, textarea:focus { outline: none; border-color: var(--accent); }
+
+  .option-group { margin: 14px 0; }
+  .option-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 6px;
+  }
+  .option-tag {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 20px;
+    padding: 6px 13px;
+    cursor: pointer;
+    font-size: 13px;
+    user-select: none;
+    transition: all 0.15s ease;
+  }
+  .option-tag:hover { border-color: var(--accent); }
+  .option-tag.selected {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
+  }
+  .other-input { margin-top: 8px; display: none; }
+  .other-input.visible { display: block; }
+
+  button {
+    margin-top: 16px;
+    background: var(--accent);
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    padding: 10px 16px;
+    font-size: 14px;
+    cursor: pointer;
+    width: 100%;
+  }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .retrieved {
+    margin-top: 16px;
+    font-size: 13px;
+    color: var(--text-dim);
+  }
+  .retrieved-item {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 8px 10px;
+    margin-top: 6px;
+  }
+  .retrieved-item b { color: var(--text); }
+  .output {
+    white-space: pre-wrap;
+    font-size: 14px;
+  }
+  .msg { color: var(--text-dim); font-size: 14px; margin-top: 10px; }
+  .err { color: #e34948; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Meal Recommender (Gemini + RAG)</h1>
+  <p class="sub">You must provide the API key because it is a static site, hosted for free on github. Don't worry, getting a free key takes only 2 minutes.</p>
+  <p class="sub">Retrieves matching recipes from a local dataset, then asks Gemini to personalize them to your preferences. All fields are optional. Any field left blank simply won't factor into the recommendation.</p>
+
+  <div class="grid" id="mainGrid">
+    <div class="panel">
+      <label>Google Gemini API Key</label>
+      <input type="password" id="apiKey" placeholder="Paste your key (get one free from Google AI Studio)">
+
+      <div class="option-group">
+        <label>Meal Type</label>
+        <div class="option-row" data-category="mealType">
+          <span class="option-tag" data-value="breakfast">Breakfast</span>
+          <span class="option-tag" data-value="lunch">Lunch</span>
+          <span class="option-tag" data-value="dinner">Dinner</span>
+          <span class="option-tag" data-value="snack">Snack</span>
+          <span class="option-tag" data-value="dessert">Dessert</span>
+        </div>
+      </div>
+
+      <div class="option-group">
+        <label>Prep Time</label>
+        <div class="option-row" data-category="prepTime">
+          <span class="option-tag" data-value="under-15">Under 15 min</span>
+          <span class="option-tag" data-value="15-30">15-30 min</span>
+          <span class="option-tag" data-value="30-60">30-60 min</span>
+          <span class="option-tag" data-value="over-60">Over 1 hour</span>
+        </div>
+      </div>
+
+      <div class="option-group">
+        <label>Dietary Restrictions</label>
+        <div class="option-row" data-category="dietary">
+          <span class="option-tag" data-value="none">None</span>
+          <span class="option-tag" data-value="vegetarian">Vegetarian</span>
+          <span class="option-tag" data-value="vegan">Vegan</span>
+          <span class="option-tag" data-value="gluten-free">Gluten-Free</span>
+          <span class="option-tag" data-value="dairy-free">Dairy-Free</span>
+          <span class="option-tag" data-value="nut-free">Nut-Free</span>
+          <span class="option-tag" data-value="other">Other</span>
+        </div>
+        <input type="text" id="otherDietary" class="other-input" placeholder="Specify dietary restriction...">
+      </div>
+
+      <div class="option-group">
+        <label>Cuisine Type</label>
+        <div class="option-row" data-category="cuisine">
+          <span class="option-tag" data-value="any">Any</span>
+          <span class="option-tag" data-value="italian">Italian</span>
+          <span class="option-tag" data-value="greek">Greek</span>
+          <span class="option-tag" data-value="chinese">Chinese</span>
+          <span class="option-tag" data-value="japanese">Japanese</span>
+          <span class="option-tag" data-value="indian">Indian</span>
+          <span class="option-tag" data-value="other">Enter custom cuisine</span>
+        </div>
+        <input type="text" id="otherCuisine" class="other-input" placeholder="Specify cuisine type...">
+      </div>
+
+      <div class="option-group">
+        <label>Skill Level</label>
+        <div class="option-row" data-category="skillLevel">
+          <span class="option-tag" data-value="beginner">Beginner</span>
+          <span class="option-tag" data-value="intermediate">Intermediate</span>
+          <span class="option-tag" data-value="advanced">Advanced</span>
+        </div>
+      </div>
+
+      <label>Available Ingredients</label>
+      <textarea id="ingredients" placeholder="e.g., chicken, rice, tomatoes, onions..."></textarea>
+
+      <label>Additional Notes</label>
+      <textarea id="additionalNotes" placeholder="e.g., prefer spicy food, low salt, quick cleanup..."></textarea>
+
+      <button id="goBtn">Get Recommendations</button>
+      <p class="msg err" id="err" style="display:none;"></p>
+
+      <div class="retrieved" id="retrievedBox" style="display:none;">
+        <div><b style="color:var(--text)">Retrieved from dataset:</b></div>
+        <div id="retrievedList"></div>
+      </div>
+    </div>
+
+    <div class="panel recommendations-panel" id="recsPanel">
+      <div><b>Your Recommendation</b></div>
+      <p class="msg" id="status">Set your preferences and click Get Recommendations.</p>
+      <div class="output" id="output"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ---------- 1. Local recipe dataset (the "knowledge base" for retrieval) ----------
+const RECIPES = [
+  { id: 1, title: "Spicy Garlic Chicken Stir-Fry", tags: "dinner chicken spicy quick under-15 15-30 asian chinese thai intermediate", desc: "Chicken breast, garlic, chili flakes, soy sauce, bell peppers, sesame oil. Stir-fried over high heat.", time: "20 min" },
+  { id: 2, title: "Creamy Vegetarian Mushroom Risotto", tags: "dinner vegetarian comfort italian 30-60 over-60 intermediate advanced", desc: "Arborio rice, mushrooms, vegetable stock, parmesan, white wine, butter.", time: "45 min" },
+  { id: 3, title: "Gluten-Free Lemon Herb Salmon", tags: "dinner lunch gluten-free fish quick 15-30 mediterranean american beginner", desc: "Salmon fillet, lemon, dill, olive oil, roasted asparagus.", time: "25 min" },
+  { id: 4, title: "Vegan Chickpea Curry", tags: "dinner vegan vegetarian spicy indian 30-60 intermediate", desc: "Chickpeas, coconut milk, curry powder, tomatoes, onion, garlic, ginger.", time: "30 min" },
+  { id: 5, title: "Low-Carb Zucchini Beef Skillet", tags: "dinner beef quick under-15 15-30 american beginner", desc: "Ground beef, zucchini, onion, garlic, Italian seasoning, mozzarella.", time: "20 min" },
+  { id: 6, title: "Classic Overnight Oats", tags: "breakfast vegetarian quick under-15 make-ahead american beginner", desc: "Oats, milk, chia seeds, honey, berries, soaked overnight.", time: "5 min prep" },
+  { id: 7, title: "Spicy Shrimp Tacos", tags: "dinner lunch seafood spicy quick 15-30 mexican beginner intermediate", desc: "Shrimp, chili powder, lime, cabbage slaw, corn tortillas, avocado.", time: "20 min" },
+  { id: 8, title: "Vegetarian Black Bean Burrito Bowl", tags: "dinner lunch vegetarian vegan mexican quick 15-30 beginner", desc: "Black beans, rice, corn, salsa, avocado, lime, cilantro.", time: "20 min" },
+  { id: 9, title: "Gluten-Free Almond Flour Pancakes", tags: "breakfast gluten-free quick under-15 15-30 american beginner", desc: "Almond flour, eggs, milk, baking powder, maple syrup.", time: "15 min" },
+  { id: 10, title: "Spicy Peanut Chicken Noodles", tags: "dinner chicken spicy quick 15-30 asian thai chinese intermediate", desc: "Chicken, rice noodles, peanut butter, soy sauce, chili oil, scallions.", time: "25 min" },
+  { id: 11, title: "Vegan Lentil Soup", tags: "dinner lunch vegan vegetarian comfort 30-60 mediterranean beginner", desc: "Lentils, carrots, celery, onion, cumin, vegetable broth.", time: "35 min" },
+  { id: 12, title: "Low-Carb Cauliflower Fried Rice", tags: "dinner lunch vegetarian vegan quick under-15 15-30 asian chinese beginner", desc: "Riced cauliflower, eggs, soy sauce, peas, carrots, scallions.", time: "20 min" },
+  { id: 13, title: "Classic Margherita Pizza", tags: "dinner lunch vegetarian italian 30-60 over-60 intermediate advanced", desc: "Pizza dough, San Marzano tomatoes, fresh mozzarella, basil, olive oil.", time: "40 min" },
+  { id: 14, title: "Japanese Miso Ramen", tags: "dinner japanese asian comfort 30-60 over-60 intermediate advanced", desc: "Miso paste, pork or tofu, ramen noodles, soft-boiled egg, scallions, nori.", time: "50 min" },
+  { id: 15, title: "Dark Chocolate Avocado Mousse", tags: "dessert vegan vegetarian gluten-free quick under-15 beginner", desc: "Ripe avocado, cocoa powder, maple syrup, vanilla, almond milk.", time: "10 min" },
+];
+
+// ---------- 2. Simple TF-IDF vectorization + cosine similarity (the "retriever") ----------
+function tokenize(text) {
+  return text.toLowerCase().match(/[a-z-]+/g) || [];
+}
+
+function buildVocab(docs) {
+  const vocab = new Set();
+  docs.forEach(d => tokenize(d).forEach(t => vocab.add(t)));
+  return Array.from(vocab);
+}
+
+function termFreq(tokens) {
+  const tf = {};
+  tokens.forEach(t => tf[t] = (tf[t] || 0) + 1);
+  return tf;
+}
+
+function buildIdf(docTokens, vocab) {
+  const idf = {};
+  const N = docTokens.length;
+  vocab.forEach(term => {
+    const df = docTokens.filter(tokens => tokens.includes(term)).length;
+    idf[term] = Math.log((N + 1) / (df + 1)) + 1;
+  });
+  return idf;
+}
+
+function vectorize(tokens, vocab, idf) {
+  const tf = termFreq(tokens);
+  return vocab.map(term => (tf[term] || 0) * idf[term]);
+}
+
+function cosineSim(a, b) {
+  let dot = 0, magA = 0, magB = 0;
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i] * b[i];
+    magA += a[i] * a[i];
+    magB += b[i] * b[i];
+  }
+  if (magA === 0 || magB === 0) return 0;
+  return dot / (Math.sqrt(magA) * Math.sqrt(magB));
+}
+
+const corpusTexts = RECIPES.map(r => `${r.title} ${r.tags} ${r.desc}`);
+const corpusTokens = corpusTexts.map(tokenize);
+const vocab = buildVocab(corpusTexts);
+const idf = buildIdf(corpusTokens, vocab);
+const recipeVectors = corpusTokens.map(tokens => vectorize(tokens, vocab, idf));
+
+function retrieve(queryText, topK = 3) {
+  const queryTokens = tokenize(queryText);
+  if (queryTokens.length === 0) return [];
+  const queryVec = vectorize(queryTokens, vocab, idf);
+  const scored = RECIPES.map((r, i) => ({
+    recipe: r,
+    score: cosineSim(queryVec, recipeVectors[i])
+  }));
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, topK).filter(s => s.score > 0);
+}
+
+// ---------- 3. Generation step: send retrieved recipes + user preferences to Gemini ----------
+async function callGemini(apiKey, prompt) {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: prompt }] }]
+    })
+  });
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Gemini API error (${res.status}): ${errText}`);
+  }
+  const data = await res.json();
+  return data.candidates?.[0]?.content?.parts?.[0]?.text || "No response text returned.";
+}
+
+function buildPrompt(prefParts, retrieved) {
+  const prefBlock = prefParts.length > 0 ? prefParts.map(p => `- ${p}`).join("\n") : "- No specific preferences selected.";
+  const recipeBlock = retrieved.map(r =>
+    `Title: ${r.recipe.title}\nTime: ${r.recipe.time}\nIngredients/notes: ${r.recipe.desc}`
+  ).join("\n\n");
+
+  return `You are a professional chef and nutritionist. A user has the following preferences:
+
+${prefBlock}
+
+Below are the top matching recipes retrieved from a recipe database. Base your recommendation ONLY on these retrieved recipes — do not invent new recipes, though you may adjust minor details to fit the user's notes. Present them clearly, explain briefly why each fits the user's request, and suggest which one is the best match overall.
+
+Retrieved recipes:
+${recipeBlock}`;
+}
+
+// ---------- 4. Preference tag state + summary builder ----------
+const preferences = {
+  mealType: [],
+  prepTime: [],
+  dietary: [],
+  cuisine: [],
+  skillLevel: []
+};
+
+document.querySelectorAll(".option-tag").forEach(tag => {
+  tag.addEventListener("click", () => {
+    const category = tag.parentElement.dataset.category;
+    const value = tag.dataset.value;
+
+    if (value === "other") {
+      const otherInput = document.getElementById(`other${category.charAt(0).toUpperCase() + category.slice(1)}`);
+      if (otherInput) {
+        if (tag.classList.contains("selected")) {
+          otherInput.classList.remove("visible");
+          otherInput.value = "";
+        } else {
+          otherInput.classList.add("visible");
+          otherInput.focus();
+        }
+      }
+    }
+
+    if (category === "dietary" && value === "none") {
+      tag.parentElement.querySelectorAll(".option-tag").forEach(sibling => {
+        if (sibling !== tag) sibling.classList.remove("selected");
+      });
+      preferences[category] = preferences[category].filter(v => v !== "none");
+      const otherInput = document.getElementById("otherDietary");
+      if (otherInput) { otherInput.classList.remove("visible"); otherInput.value = ""; }
+    } else if (category === "dietary" && value !== "none") {
+      const noneTag = tag.parentElement.querySelector('[data-value="none"]');
+      if (noneTag) {
+        noneTag.classList.remove("selected");
+        preferences[category] = preferences[category].filter(v => v !== "none");
+      }
+    }
+
+    if (category === "cuisine" && value === "any") {
+      tag.parentElement.querySelectorAll(".option-tag").forEach(sibling => {
+        if (sibling !== tag) sibling.classList.remove("selected");
+      });
+      preferences[category] = preferences[category].filter(v => v !== "any");
+      const otherInput = document.getElementById("otherCuisine");
+      if (otherInput) { otherInput.classList.remove("visible"); otherInput.value = ""; }
+    } else if (category === "cuisine" && value !== "any") {
+      const anyTag = tag.parentElement.querySelector('[data-value="any"]');
+      if (anyTag) {
+        anyTag.classList.remove("selected");
+        preferences[category] = preferences[category].filter(v => v !== "any");
+      }
+    }
+
+    if (tag.classList.contains("selected")) {
+      tag.classList.remove("selected");
+      preferences[category] = preferences[category].filter(v => v !== value);
+    } else {
+      tag.classList.add("selected");
+      preferences[category].push(value);
+    }
+  });
+});
+
+function buildPreferencesSummary() {
+  const parts = [];
+
+  if (preferences.mealType.length > 0) parts.push(`Meal Type: ${preferences.mealType.join(", ")}`);
+
+  if (preferences.prepTime.length > 0) {
+    const timeMap = { "under-15": "Under 15 minutes", "15-30": "15-30 minutes", "30-60": "30-60 minutes", "over-60": "Over 1 hour" };
+    parts.push(`Prep Time: ${preferences.prepTime.map(t => timeMap[t]).join(", ")}`);
+  }
+
+  if (preferences.dietary.length > 0) {
+    let items = [...preferences.dietary];
+    if (items.includes("other")) {
+      const other = document.getElementById("otherDietary").value.trim();
+      if (other) { items = items.filter(i => i !== "other"); items.push(other); }
+    }
+    parts.push(`Dietary Restrictions: ${items.join(", ")}`);
+  }
+
+  if (preferences.cuisine.length > 0) {
+    let items = [...preferences.cuisine];
+    if (items.includes("other")) {
+      const other = document.getElementById("otherCuisine").value.trim();
+      if (other) { items = items.filter(i => i !== "other"); items.push(other); }
+    }
+    parts.push(`Cuisine Type: ${items.join(", ")}`);
+  }
+
+  if (preferences.skillLevel.length > 0) parts.push(`Skill Level: ${preferences.skillLevel.join(", ")}`);
+
+  const ingredients = document.getElementById("ingredients").value.trim();
+  if (ingredients) parts.push(`Available Ingredients: ${ingredients}`);
+
+  const notes = document.getElementById("additionalNotes").value.trim();
+  if (notes) parts.push(`Additional Notes: ${notes}`);
+
+  return parts;
+}
+
+// ---------- 5. Wire up the UI ----------
+document.getElementById("goBtn").addEventListener("click", async () => {
+  const apiKey = document.getElementById("apiKey").value.trim();
+  const errEl = document.getElementById("err");
+  const statusEl = document.getElementById("status");
+  const outputEl = document.getElementById("output");
+  const retrievedBox = document.getElementById("retrievedBox");
+  const retrievedList = document.getElementById("retrievedList");
+  const btn = document.getElementById("goBtn");
+
+  errEl.style.display = "none";
+  outputEl.textContent = "";
+  retrievedBox.style.display = "none";
+
+  document.getElementById("mainGrid").classList.add("expanded");
+  document.getElementById("recsPanel").classList.add("visible");
+
+  if (!apiKey) {
+    errEl.textContent = "Please enter your Gemini API key.";
+    errEl.style.display = "block";
+    return;
+  }
+
+  const prefParts = buildPreferencesSummary();
+  const queryText = prefParts.join(" ");
+  const retrieved = retrieve(queryText, 3);
+
+  if (retrieved.length === 0) {
+    statusEl.textContent = "No matching recipes found in the dataset. Try selecting different preferences.";
+    return;
+  }
+
+  retrievedList.innerHTML = retrieved.map(r =>
+    `<div class="retrieved-item"><b>${r.recipe.title}</b> (${r.recipe.time}) — match score: ${r.score.toFixed(2)}</div>`
+  ).join("");
+  retrievedBox.style.display = "block";
+
+  btn.disabled = true;
+  statusEl.textContent = "Asking Gemini to personalize the retrieved recipes...";
+
+  try {
+    const prompt = buildPrompt(prefParts, retrieved);
+    const result = await callGemini(apiKey, prompt);
+    outputEl.textContent = result;
+    statusEl.textContent = "Done.";
+  } catch (e) {
+    errEl.textContent = e.message;
+    errEl.style.display = "block";
+    statusEl.textContent = "";
+  } finally {
+    btn.disabled = false;
+  }
+});
+</script>
+</body>
+</html>
