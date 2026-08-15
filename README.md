@@ -1,4 +1,4 @@
-# MealRecommendationEngine
+# MealRecommendationEngine (Now with RAG)
 
 **HOSTED LIVE: https://5jayarama.github.io/MealRecommendationWebsite/**
 
