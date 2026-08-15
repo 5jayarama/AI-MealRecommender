@@ -1,6 +1,6 @@
 # MealRecommendationEngine
 
-**HOSTED LIVE: **
+**HOSTED LIVE: https://5jayarama.github.io/MealRecommendationWebsite/**
 
 To run this program locally, you can do either of the following:
 1. Clone this repo and run it
