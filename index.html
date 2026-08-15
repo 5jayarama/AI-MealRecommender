@@ -103,9 +103,18 @@
   }
   .retrieved-item b { color: var(--text); }
   .output {
-    white-space: pre-wrap;
     font-size: 14px;
   }
+  .output h3 {
+    color: var(--accent);
+    font-size: 15px;
+    margin: 16px 0 6px;
+  }
+  .output h3:first-child { margin-top: 0; }
+  .output p { margin: 0 0 10px; }
+  .output ul { margin: 0 0 10px 20px; padding: 0; }
+  .output li { margin-bottom: 4px; }
+  .output strong { color: var(--text); }
   .msg { color: var(--text-dim); font-size: 14px; margin-top: 10px; }
   .err { color: #e34948; }
 </style>
@@ -113,7 +122,7 @@
 <body>
 <div class="wrap">
   <h1>Meal Recommender (Gemini + RAG)</h1>
-  <p class="sub">You must provide the API key because it is a static site, hosted for free on github. Don't worry, getting a free key takes only 2 minutes.</p>
+  <p class="sub">You must provide the API key because it is a static site, hosted for free on github. Don't worry, getting a free key takes only 2 minutes. Get one here: <a href="https://aistudio.google.com/app/apikey" target="_blank" style="color: var(--accent);">https://aistudio.google.com/app/apikey</a>. Simply create a new project, all default options, and paste the contents of the "API Key" field into the website's Google Gemini API Key blank.</p>
   <p class="sub">Retrieves matching recipes from a local dataset, then asks Gemini to personalize them to your preferences. All fields are optional. Any field left blank simply won't factor into the recommendation.</p>
 
   <div class="grid" id="mainGrid">
@@ -273,19 +282,35 @@ const recipeVectors = corpusTokens.map(tokens => vectorize(tokens, vocab, idf));
 
 function retrieve(queryText, topK = 3) {
   const queryTokens = tokenize(queryText);
-  if (queryTokens.length === 0) return [];
+
+  // No preferences entered at all: since every field is optional, fall back
+  // to a few unfiltered picks from the dataset instead of returning nothing.
+  if (queryTokens.length === 0) {
+    const shuffled = [...RECIPES].sort(() => Math.random() - 0.5);
+    return shuffled.slice(0, topK).map(recipe => ({ recipe, score: 0 }));
+  }
+
   const queryVec = vectorize(queryTokens, vocab, idf);
   const scored = RECIPES.map((r, i) => ({
     recipe: r,
     score: cosineSim(queryVec, recipeVectors[i])
   }));
   scored.sort((a, b) => b.score - a.score);
-  return scored.slice(0, topK).filter(s => s.score > 0);
+  const matched = scored.filter(s => s.score > 0).slice(0, topK);
+
+  // Preferences were entered but none matched any recipe closely enough:
+  // still fall back rather than dead-ending the user.
+  if (matched.length === 0) {
+    const shuffled = [...RECIPES].sort(() => Math.random() - 0.5);
+    return shuffled.slice(0, topK).map(recipe => ({ recipe, score: 0 }));
+  }
+
+  return matched;
 }
 
 // ---------- 3. Generation step: send retrieved recipes + user preferences to Gemini ----------
 async function callGemini(apiKey, prompt) {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
   const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -423,7 +448,37 @@ function buildPreferencesSummary() {
   return parts;
 }
 
-// ---------- 5. Wire up the UI ----------
+// ---------- 5. Format Gemini's Markdown response into readable HTML ----------
+function formatAIResponse(response) {
+  let html = response;
+
+  // Headings (### / ## / #) -> h3 (kept to one size for visual consistency)
+  html = html.replace(/^### (.*)$/gm, '<h3>$1</h3>');
+  html = html.replace(/^## (.*)$/gm, '<h3>$1</h3>');
+  html = html.replace(/^# (.*)$/gm, '<h3>$1</h3>');
+
+  // Bold and italic
+  html = html.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
+  html = html.replace(/\*(.*?)\*/g, '<em>$1</em>');
+
+  // Horizontal rules (---) -> remove, they add visual noise without a styled <hr>
+  html = html.replace(/^---$/gm, '');
+
+  // Numbered and bulleted lists -> <li>, then wrap consecutive <li> in <ul>
+  html = html.replace(/^\d+\.\s+(.*)$/gm, '<li>$1</li>');
+  html = html.replace(/^[-*]\s+(.*)$/gm, '<li>$1</li>');
+  html = html.replace(/(<li>.*?<\/li>\n?)+/gs, (match) => `<ul>${match.replace(/\n/g, '')}</ul>`);
+
+  // Remaining line breaks -> paragraphs
+  html = html
+    .split(/\n{2,}/)
+    .map(block => (block.trim().startsWith('<') ? block : `<p>${block.trim()}</p>`))
+    .join('');
+
+  return html;
+}
+
+// ---------- 6. Wire up the UI ----------
 document.getElementById("goBtn").addEventListener("click", async () => {
   const apiKey = document.getElementById("apiKey").value.trim();
   const errEl = document.getElementById("err");
@@ -434,7 +489,7 @@ document.getElementById("goBtn").addEventListener("click", async () => {
   const btn = document.getElementById("goBtn");
 
   errEl.style.display = "none";
-  outputEl.textContent = "";
+  outputEl.innerHTML = "";
   retrievedBox.style.display = "none";
 
   document.getElementById("mainGrid").classList.add("expanded");
@@ -456,7 +511,7 @@ document.getElementById("goBtn").addEventListener("click", async () => {
   }
 
   retrievedList.innerHTML = retrieved.map(r =>
-    `<div class="retrieved-item"><b>${r.recipe.title}</b> (${r.recipe.time}) — match score: ${r.score.toFixed(2)}</div>`
+    `<div class="retrieved-item"><b>${r.recipe.title}</b> (${r.recipe.time}) — ${r.score > 0 ? `match score: ${r.score.toFixed(2)}` : "no filters applied"}</div>`
   ).join("");
   retrievedBox.style.display = "block";
 
@@ -466,7 +521,7 @@ document.getElementById("goBtn").addEventListener("click", async () => {
   try {
     const prompt = buildPrompt(prefParts, retrieved);
     const result = await callGemini(apiKey, prompt);
-    outputEl.textContent = result;
+    outputEl.innerHTML = formatAIResponse(result);
     statusEl.textContent = "Done.";
   } catch (e) {
     errEl.textContent = e.message;
