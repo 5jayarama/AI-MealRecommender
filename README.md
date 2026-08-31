@@ -1,6 +1,6 @@
 # MealRecommendationEngine (Now with RAG)
 
-**HOSTED LIVE: https://5jayarama.github.io/MealRecommendationWebsite/**
+**HOSTED LIVE: https://5jayarama.github.io/AI-MealRecommender/**
 
 To run this program locally, you can do either of the following:
 1. Clone this repo and run it
