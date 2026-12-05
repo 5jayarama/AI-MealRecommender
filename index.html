@@ -117,11 +117,33 @@
   .output strong { color: var(--text); }
   .msg { color: var(--text-dim); font-size: 14px; margin-top: 10px; }
   .err { color: #e34948; }
+
+  .hero {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin: 16px 0 24px;
+  }
+  .hero img {
+    width: 100%;
+    height: 220px;
+    object-fit: cover;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    display: block;
+  }
+  @media (max-width: 600px) { .hero img { height: 150px; } }
 </style>
 </head>
 <body>
 <div class="wrap">
   <h1>Meal Recommender (Gemini + RAG)</h1>
+
+  <div class="hero" id="hero">
+    <img src="Pizza1.jpg" alt="Pizza">
+    <img src="Mousse1.jpg" alt="Chocolate mousse">
+  </div>
+
   <p class="sub">You must provide the API key because it is a static site, hosted for free on github. Don't worry, getting a free key takes only 2 minutes. Get one here: <a href="https://aistudio.google.com/app/apikey" target="_blank" style="color: var(--accent);">https://aistudio.google.com/app/apikey</a>. Simply create a new project, all default options, and paste the contents of the "API Key" field into the website's Google Gemini API Key blank.</p>
   <p class="sub">Retrieves matching recipes from a local dataset, then asks Gemini to personalize them to your preferences. All fields are optional. Any field left blank simply won't factor into the recommendation.</p>
 
@@ -492,6 +514,7 @@ document.getElementById("goBtn").addEventListener("click", async () => {
   outputEl.innerHTML = "";
   retrievedBox.style.display = "none";
 
+  document.getElementById("hero").style.display = "none";
   document.getElementById("mainGrid").classList.add("expanded");
   document.getElementById("recsPanel").classList.add("visible");
 
